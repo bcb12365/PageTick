@@ -3,6 +3,7 @@ package com.example.pagetick10.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import com.example.pagetick10.model.FlipSoundStyle
 import com.example.pagetick10.model.SoundScene
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,15 +13,18 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Lightweight offline procedural PCM audio engine:
- * - Mechanical split-flap flip click
+ * High-precision offline procedural PCM audio engine (44.1kHz):
+ * - 4 curated biquad-filtered physical flip sounds (default: Crisp Tick)
  * - Warm harmonic hourly chime
- * - Seamless ambient soundscapes (rain, fireplace, ocean, wind, cafe)
+ * - 5 seamless ambient soundscapes (rain, fireplace, ocean, wind, cafe)
  */
 class SoundEngine {
 
@@ -33,28 +37,132 @@ class SoundEngine {
     @Volatile
     private var isMuted: Boolean = false
 
-    fun playFlipClick() {
-        if (isMuted) return
+    fun playFlipClick(style: FlipSoundStyle, ignoreMute: Boolean = false) {
+        if (isMuted && !ignoreMute) return
         scope.launch {
             runCatching {
-                val sampleRate = 22050
-                val durationSamples = (sampleRate * 0.055).toInt()
-                val pcm = ShortArray(durationSamples)
-                val rng = Random(System.nanoTime())
-                for (i in 0 until durationSamples) {
-                    val t = i.toDouble() / sampleRate
-                    // Crisp two-stage mechanical flap snap
-                    val snap1 = exp(-t * 165.0) * (sin(2.0 * PI * 420.0 * t) * 0.55 + (rng.nextDouble() * 2 - 1) * 0.45)
-                    val snap2 = if (t > 0.018) {
-                        val t2 = t - 0.018
-                        exp(-t2 * 130.0) * sin(2.0 * PI * 260.0 * t2) * 0.48
-                    } else 0.0
-                    val sample = ((snap1 + snap2) * 0.55).coerceIn(-1.0, 1.0)
-                    pcm[i] = (sample * Short.MAX_VALUE).toInt().toShort()
+                val sampleRate = 44100
+                val pcm = when (style) {
+                    FlipSoundStyle.CRISP_TICK -> synthesizeCrispTick(sampleRate)
+                    FlipSoundStyle.PAPER -> synthesizePaperFlip(sampleRate)
+                    FlipSoundStyle.MECHANICAL -> synthesizeMechanicalFlap(sampleRate)
+                    FlipSoundStyle.WOOD -> synthesizeSoftWood(sampleRate)
                 }
                 playOneShotPcm(pcm, sampleRate)
             }
         }
+    }
+
+    /**
+     * Option 4 (Default): Ultra-short 10ms precision watch / camera dial click
+     * High-pass filtered impulse at 2600Hz with 1ms attack and crisp exponential decay.
+     */
+    private fun synthesizeCrispTick(sampleRate: Int): ShortArray {
+        val len = (sampleRate * 0.016).toInt()
+        val pcm = ShortArray(len)
+        val rng = Random(System.nanoTime())
+        val hp = BiquadFilter.highPass(sampleRate.toDouble(), 2600.0, 0.85)
+        val bp = BiquadFilter.bandPass(sampleRate.toDouble(), 4200.0, 1.4)
+
+        for (i in 0 until len) {
+            val t = i.toDouble() / sampleRate
+            val env = if (t < 0.001) {
+                t / 0.001
+            } else {
+                exp(-(t - 0.001) * 460.0)
+            }
+            val white = rng.nextDouble() * 2.0 - 1.0
+            val filtered = hp.process(white) * 0.65 + bp.process(white) * 0.55
+            val sample = (filtered * env * 0.62).coerceIn(-0.98, 0.98)
+            pcm[i] = (sample * Short.MAX_VALUE).toInt().toShort()
+        }
+        return pcm
+    }
+
+    /**
+     * Option 1: Soft papery slide brush (28ms bandpass 1450Hz) + gentle low damped thud.
+     */
+    private fun synthesizePaperFlip(sampleRate: Int): ShortArray {
+        val len = (sampleRate * 0.048).toInt()
+        val pcm = ShortArray(len)
+        val rng = Random(System.nanoTime())
+        val bp = BiquadFilter.bandPass(sampleRate.toDouble(), 1450.0, 1.1)
+        var phase = 0.0
+
+        for (i in 0 until len) {
+            val t = i.toDouble() / sampleRate
+            // Paper brush
+            val brushEnv = when {
+                t < 0.004 -> t / 0.004
+                t < 0.030 -> exp(-(t - 0.004) * 145.0)
+                else -> 0.0
+            }
+            val brush = bp.process(rng.nextDouble() * 2.0 - 1.0) * brushEnv * 0.55
+
+            // Gentle damped low landing thud at 16ms
+            var thud = 0.0
+            if (t >= 0.016) {
+                val td = t - 0.016
+                val freq = 175.0 * (85.0 / 175.0).pow((td / 0.020).coerceIn(0.0, 1.0))
+                phase += 2.0 * PI * freq / sampleRate
+                val tri = 2.0 * abs(2.0 * ((phase / (2.0 * PI)) % 1.0) - 1.0) - 1.0
+                val thudEnv = if (td < 0.003) td / 0.003 else exp(-(td - 0.003) * 165.0)
+                thud = tri * thudEnv * 0.32
+            }
+
+            val sample = (brush + thud).coerceIn(-0.98, 0.98)
+            pcm[i] = (sample * Short.MAX_VALUE).toInt().toShort()
+        }
+        return pcm
+    }
+
+    /**
+     * Option 2: Authentic two-stage Solari split-flap plastic clack.
+     */
+    private fun synthesizeMechanicalFlap(sampleRate: Int): ShortArray {
+        val len = (sampleRate * 0.046).toInt()
+        val pcm = ShortArray(len)
+        val rng = Random(System.nanoTime())
+        val bp1 = BiquadFilter.bandPass(sampleRate.toDouble(), 2200.0, 2.4)
+        val bp2 = BiquadFilter.bandPass(sampleRate.toDouble(), 1550.0, 2.4)
+
+        for (i in 0 until len) {
+            val t = i.toDouble() / sampleRate
+            val w1 = rng.nextDouble() * 2.0 - 1.0
+            val w2 = rng.nextDouble() * 2.0 - 1.0
+
+            val e1 = if (t < 0.0015) t / 0.0015 else exp(-(t - 0.0015) * 280.0)
+            val s1 = bp1.process(w1) * e1 * 0.58
+
+            val s2 = if (t >= 0.024) {
+                val t2 = t - 0.024
+                val e2 = if (t2 < 0.0015) t2 / 0.0015 else exp(-(t2 - 0.0015) * 260.0)
+                bp2.process(w2) * e2 * 0.72
+            } else 0.0
+
+            val sample = (s1 + s2).coerceIn(-0.98, 0.98)
+            pcm[i] = (sample * Short.MAX_VALUE).toInt().toShort()
+        }
+        return pcm
+    }
+
+    /**
+     * Option 3: Warm short damped wooden tap (310Hz -> 145Hz).
+     */
+    private fun synthesizeSoftWood(sampleRate: Int): ShortArray {
+        val len = (sampleRate * 0.042).toInt()
+        val pcm = ShortArray(len)
+        var phase = 0.0
+
+        for (i in 0 until len) {
+            val t = i.toDouble() / sampleRate
+            val freq = 310.0 * (145.0 / 310.0).pow((t / 0.028).coerceIn(0.0, 1.0))
+            phase += 2.0 * PI * freq / sampleRate
+            val env = if (t < 0.002) t / 0.002 else exp(-(t - 0.002) * 145.0)
+            val sample = (sin(phase) * env * 0.55).coerceIn(-0.98, 0.98)
+            pcm[i] = (sample * Short.MAX_VALUE).toInt().toShort()
+        }
+        return pcm
     }
 
     fun playHourlyChime() {
@@ -138,20 +246,17 @@ class SoundEngine {
 
                     val raw = when (scene) {
                         SoundScene.RAIN -> {
-                            // Filtered pink noise for gentle rain
                             b0 = 0.997 * b0 + white * 0.029
                             b1 = 0.985 * b1 + white * 0.032
                             b2 = 0.950 * b2 + white * 0.048
                             (b0 + b1 + b2 + white * 0.12) * 0.65
                         }
                         SoundScene.FIREPLACE -> {
-                            // Warm brown rumble + occasional soft wood crackle
                             brown = (brown + white * 0.04).coerceIn(-1.0, 1.0) * 0.995
                             val crackle = if (rng.nextDouble() < 0.0016) (rng.nextDouble() * 2.0 - 1.0) * 0.85 else 0.0
                             brown * 0.85 + crackle * 0.55
                         }
                         SoundScene.OCEAN -> {
-                            // Slow wave swell modulating warm pink/brown noise
                             val swell = 0.45 + 0.55 * (0.5 + 0.5 * sin(2.0 * PI * 0.13 * phase))
                             brown = (brown + white * 0.05).coerceIn(-1.0, 1.0) * 0.992
                             b0 = 0.97 * b0 + white * 0.06
@@ -164,7 +269,6 @@ class SoundEngine {
                             b1 * 1.4 * gust
                         }
                         SoundScene.CAFE -> {
-                            // Cozy low-pass ambient room tone
                             brown = (brown + white * 0.025).coerceIn(-1.0, 1.0) * 0.996
                             b0 = 0.98 * b0 + white * 0.015
                             (brown * 0.65 + b0 * 0.35)
@@ -205,7 +309,7 @@ class SoundEngine {
         try {
             track.write(pcm, 0, pcm.size)
             track.play()
-            Thread.sleep(((pcm.size.toDouble() / sampleRate) * 1000).toLong() + 40L)
+            Thread.sleep(((pcm.size.toDouble() / sampleRate) * 1000).toLong() + 35L)
         } finally {
             runCatching { track.stop() }
             runCatching { track.release() }
@@ -215,5 +319,55 @@ class SoundEngine {
     fun release() {
         ambientJob?.cancel()
         scope.cancel()
+    }
+}
+
+private class BiquadFilter(
+    private val b0: Double,
+    private val b1: Double,
+    private val b2: Double,
+    private val a1: Double,
+    private val a2: Double
+) {
+    private var x1 = 0.0
+    private var x2 = 0.0
+    private var y1 = 0.0
+    private var y2 = 0.0
+
+    fun process(x0: Double): Double {
+        val y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2 = x1; x1 = x0
+        y2 = y1; y1 = y0
+        return y0
+    }
+
+    companion object {
+        fun bandPass(sampleRate: Double, freq: Double, q: Double): BiquadFilter {
+            val w0 = 2.0 * PI * freq / sampleRate
+            val alpha = sin(w0) / (2.0 * q)
+            val cosW0 = cos(w0)
+            val a0 = 1.0 + alpha
+            return BiquadFilter(
+                b0 = alpha / a0,
+                b1 = 0.0,
+                b2 = -alpha / a0,
+                a1 = (-2.0 * cosW0) / a0,
+                a2 = (1.0 - alpha) / a0
+            )
+        }
+
+        fun highPass(sampleRate: Double, freq: Double, q: Double): BiquadFilter {
+            val w0 = 2.0 * PI * freq / sampleRate
+            val alpha = sin(w0) / (2.0 * q)
+            val cosW0 = cos(w0)
+            val a0 = 1.0 + alpha
+            return BiquadFilter(
+                b0 = ((1.0 + cosW0) / 2.0) / a0,
+                b1 = (-(1.0 + cosW0)) / a0,
+                b2 = ((1.0 + cosW0) / 2.0) / a0,
+                a1 = (-2.0 * cosW0) / a0,
+                a2 = (1.0 - alpha) / a0
+            )
+        }
     }
 }

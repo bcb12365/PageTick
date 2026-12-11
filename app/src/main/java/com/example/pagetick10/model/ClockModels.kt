@@ -2,10 +2,124 @@ package com.example.pagetick10.model
 
 import androidx.compose.ui.graphics.Color
 
-enum class FocusMode(val displayName: String, val shortLabel: String, val isCountUp: Boolean = false) {
-    POMODORO("番茄模式", "番茄"),
-    SCHOLAR("学霸模式", "学霸"),
-    NORMAL("普通模式", "普通", isCountUp = true)
+enum class FocusMode(
+    val displayName: String,
+    val shortLabel: String,
+    val tabLabel: String,
+    val subtitle: String,
+    val usesFlipTimer: Boolean = false
+) {
+    NORMAL("普通模式", "普通", "专注模式", "适用于简单日常任务，极简圆环沉浸计时", usesFlipTimer = false),
+    POMODORO("翻页模式", "翻页", "翻页模式", "沉浸式极简翻页计时，提升专注力", usesFlipTimer = true),
+    SCHOLAR("学霸模式", "学霸", "学霸", "深度专注冲刺，自动归入高能学习记录", usesFlipTimer = false)
+}
+
+enum class FlipAnimationStyle(val id: String, val displayName: String, val description: String) {
+    MECHANICAL_3D("3d", "拟物 3D 机械翻折", "经典实体上下半页立体翻落"),
+    SMOOTH_FADE("smooth", "极简平滑切换", "轻盈克制的微距渐变过渡");
+
+    companion object {
+        fun fromId(id: String?): FlipAnimationStyle = entries.find { it.id == id } ?: MECHANICAL_3D
+    }
+}
+
+enum class FlipStylePreset(
+    val id: String,
+    val displayName: String,
+    val screenBg: Color,
+    val cardTop: Color,
+    val cardBottom: Color,
+    val seamColor: Color,
+    val digitColor: Color,
+    val accentText: Color,
+    val isLight: Boolean = false
+) {
+    CLASSIC_BLACK(
+        id = "classic",
+        displayName = "经典极简黑",
+        screenBg = Color(0xFF000000),
+        cardTop = Color(0xFF161618),
+        cardBottom = Color(0xFF111113),
+        seamColor = Color(0xFF000000),
+        digitColor = Color(0xFFD2D3D8),
+        accentText = Color(0xFFE5E7EB)
+    ),
+    WARM_PAPER(
+        id = "paper",
+        displayName = "纸感象牙白",
+        screenBg = Color(0xFFEAE5DC),
+        cardTop = Color(0xFFF7F4EE),
+        cardBottom = Color(0xFFEEEAE1),
+        seamColor = Color(0xFFD5CEC1),
+        digitColor = Color(0xFF23201C),
+        accentText = Color(0xFF23201C),
+        isLight = true
+    ),
+    FROSTED_GLASS(
+        id = "glass",
+        displayName = "透明磨砂玻璃",
+        screenBg = Color(0xFF1A202C),
+        cardTop = Color(0x38FFFFFF),
+        cardBottom = Color(0x24FFFFFF),
+        seamColor = Color(0x550F172A),
+        digitColor = Color(0xFFF8FAFC),
+        accentText = Color(0xFFF8FAFC)
+    ),
+    RETRO_AMBER(
+        id = "amber",
+        displayName = "复古琥珀金",
+        screenBg = Color(0xFF0C0805),
+        cardTop = Color(0xFF1F160F),
+        cardBottom = Color(0xFF17100B),
+        seamColor = Color(0xFF0A0704),
+        digitColor = Color(0xFFFCD34D),
+        accentText = Color(0xFFFEF3C7)
+    ),
+    NEON_VIOLET(
+        id = "violet",
+        displayName = "霓虹暗紫",
+        screenBg = Color(0xFF090612),
+        cardTop = Color(0xFF1D1533),
+        cardBottom = Color(0xFF150F26),
+        seamColor = Color(0xFF090612),
+        digitColor = Color(0xFFE9D5FF),
+        accentText = Color(0xFFF5D0FE)
+    );
+
+    fun toClockTheme(): ClockTheme = ClockTheme(
+        id = id,
+        name = displayName,
+        background = screenBg,
+        glowTop = Color.Transparent,
+        glowBottom = Color.Transparent,
+        cardTop = cardTop,
+        cardBottom = cardBottom,
+        seamColor = seamColor,
+        digitColor = digitColor,
+        textPrimary = accentText,
+        textSecondary = accentText.copy(alpha = 0.55f),
+        accentColor = Color(0xFF8B5CF6),
+        isLight = isLight
+    )
+
+    companion object {
+        fun fromId(id: String?): FlipStylePreset = entries.find { it.id == id } ?: CLASSIC_BLACK
+    }
+}
+
+enum class FlipSoundStyle(
+    val id: String,
+    val displayName: String,
+    val description: String
+) {
+    CRISP_TICK("tick", "精密表冠微动", "10ms 极短高频阻尼机械咔哒"),
+    PAPER("paper", "纸页轻翻", "柔和纸张轻刷与轻柔落位声"),
+    MECHANICAL("mechanical", "复古机械翻牌", "干脆利落的两段实体翻片声"),
+    WOOD("wood", "温润木质轻嗒", "低频短共振木敲，适合深夜专注");
+
+    companion object {
+        fun fromId(id: String?): FlipSoundStyle = entries.find { it.id == id } ?: CRISP_TICK
+    }
 }
 
 enum class SoundScene(
@@ -152,6 +266,23 @@ data class FocusSession(
     val completed: Boolean
 )
 
+enum class FocusBackgroundPreset(
+    val id: String,
+    val displayName: String,
+    val colors: List<Color>
+) {
+    MORANDI_MIST("mist", "晨雾莫兰迪", listOf(Color(0xFF6B7890), Color(0xFF838BA2), Color(0xFF9996A8))),
+    FOREST_DUSK("forest", "静谧松林", listOf(Color(0xFF3E565B), Color(0xFF5A7578), Color(0xFF798E8A))),
+    SUNSET_LAKE("sunset", "暮色江舟", listOf(Color(0xFF6B5E78), Color(0xFF8F7B8E), Color(0xFFB39492))),
+    DEEP_OCEAN("ocean", "深海静蓝", listOf(Color(0xFF1D3557), Color(0xFF2E5278), Color(0xFF457B9D))),
+    MIDNIGHT_INK("ink", "极夜墨黑", listOf(Color(0xFF12151C), Color(0xFF1E2330), Color(0xFF161A22))),
+    WARM_AMBER("amber", "暖日余晖", listOf(Color(0xFF5C4033), Color(0xFF8C5E44), Color(0xFFB5805B)));
+
+    companion object {
+        fun fromId(id: String?): FocusBackgroundPreset = entries.find { it.id == id } ?: MORANDI_MIST
+    }
+}
+
 data class ClockSettings(
     val is24Hour: Boolean = false,
     val showSecondsCard: Boolean = false,
@@ -163,12 +294,18 @@ data class ClockSettings(
     val hourlyChime: Boolean = false,
     val soundMuted: Boolean = false,
     val flipSoundEnabled: Boolean = true,
+    val flipSoundStyle: FlipSoundStyle = FlipSoundStyle.CRISP_TICK,
     val activeSoundScene: SoundScene = SoundScene.NONE,
     val soundVolume: Float = 0.65f,
     val keepScreenOn: Boolean = true,
     val focusDurationMinutes: Int = 25,
+    val focusUnlimited: Boolean = false,
     val focusMode: FocusMode = FocusMode.POMODORO,
-    val focusTag: String = "默认"
+    val focusTag: String = "默认",
+    val focusFlipStyle: FlipStylePreset = FlipStylePreset.CLASSIC_BLACK,
+    val flipAnimationStyle: FlipAnimationStyle = FlipAnimationStyle.MECHANICAL_3D,
+    val focusBgPresetId: String = FocusBackgroundPreset.MORANDI_MIST.id,
+    val customFocusBgPath: String = ""
 )
 
 object DailyQuotes {

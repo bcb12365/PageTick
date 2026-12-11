@@ -10,13 +10,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,14 +31,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -48,6 +55,7 @@ import com.example.pagetick10.ui.components.FlipCard
 import com.example.pagetick10.ui.components.FullscreenIcon
 import com.example.pagetick10.ui.components.RotateScreenIcon
 import com.example.pagetick10.viewmodel.PageTickUiState
+import kotlinx.coroutines.delay
 import java.time.DayOfWeek
 
 @Composable
@@ -59,17 +67,27 @@ fun FlipClockScreen(
     onToggleOrientation: () -> Unit,
     onToggleSecondsCard: () -> Unit,
     onCycleQuote: () -> Unit,
-    onToggleFocusPause: () -> Unit,
-    onStopFocus: () -> Unit,
+    onBrightnessChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val settings = uiState.settings
-    val focus = uiState.focusTimer
     val now = uiState.now
 
-    // Burn-in subtle drift animation
+    var currentBrightness by remember { mutableFloatStateOf(0.65f) }
+    var showBrightnessHud by remember { mutableStateOf(false) }
+    var brightnessInteractionTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(brightnessInteractionTick) {
+        if (brightnessInteractionTick > 0) {
+            showBrightnessHud = true
+            delay(1100L)
+            showBrightnessHud = false
+        }
+    }
+
+    // OLED Burn-in subtle drift animation
     val driftX by animateDpAsState(
         targetValue = uiState.burnInOffsetX.dp,
         animationSpec = tween(durationMillis = 1200),
@@ -81,29 +99,16 @@ fun FlipClockScreen(
         label = "burnInY"
     )
 
-    // Compute displayed card values
-    val primaryVal: String
-    val secondaryVal: String
-    val tertiaryVal: String
-    val amPmBadge: String?
-
-    if (focus.isActive) {
-        primaryVal = focus.displayMinutes.toString().padStart(2, '0')
-        secondaryVal = focus.displaySeconds.toString().padStart(2, '0')
-        tertiaryVal = ""
-        amPmBadge = null
+    val h24 = now.hour
+    val primaryVal = if (settings.is24Hour) {
+        h24.toString().padStart(2, '0')
     } else {
-        val h24 = now.hour
-        primaryVal = if (settings.is24Hour) {
-            h24.toString().padStart(2, '0')
-        } else {
-            val h12 = if (h24 % 12 == 0) 12 else h24 % 12
-            h12.toString()
-        }
-        secondaryVal = now.minute.toString().padStart(2, '0')
-        tertiaryVal = now.second.toString().padStart(2, '0')
-        amPmBadge = if (settings.is24Hour) null else if (h24 >= 12) "PM" else "AM"
+        val h12 = if (h24 % 12 == 0) 12 else h24 % 12
+        h12.toString()
     }
+    val secondaryVal = now.minute.toString().padStart(2, '0')
+    val tertiaryVal = now.second.toString().padStart(2, '0')
+    val amPmBadge = if (settings.is24Hour) null else if (h24 >= 12) "PM" else "AM"
 
     val chineseDate = remember(now.monthValue, now.dayOfMonth, now.dayOfWeek) {
         val dow = when (now.dayOfWeek) {
@@ -122,19 +127,41 @@ fun FlipClockScreen(
         DailyQuotes.items[settings.quoteIndex % DailyQuotes.items.size]
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(theme.background)
+            .pointerInput(Unit) {
+                var startedNearBottom = false
+                var cumulativeDragY = 0f
+                var menuTriggered = false
+                detectVerticalDragGestures(
+                    onDragStart = { offset ->
+                        startedNearBottom = offset.y >= size.height * 0.78f
+                        cumulativeDragY = 0f
+                        menuTriggered = false
+                    },
+                    onVerticalDrag = { _, dragAmount ->
+                        cumulativeDragY += dragAmount
+                        if (startedNearBottom && cumulativeDragY < -70f && !menuTriggered) {
+                            menuTriggered = true
+                            onOpenMenu()
+                        } else if (!startedNearBottom) {
+                            val delta = -dragAmount / 850f
+                            val next = (currentBrightness + delta).coerceIn(0.04f, 1.0f)
+                            currentBrightness = next
+                            onBrightnessChange(next)
+                            brightnessInteractionTick++
+                        }
+                    }
+                )
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {
-                if (uiState.isFullscreen) {
-                    onToggleFullscreen()
-                } else {
-                    onOpenMenu()
-                }
+                // Single tap hides/shows everything outside the flip clock (zero shift!)
+                onToggleFullscreen()
             }
     ) {
         // Optional subtle radial theme ambient glow
@@ -165,129 +192,22 @@ fun FlipClockScreen(
             }
         }
 
-        Column(
+        // LAYER 1: ABSOLUTE-CENTERED FLIP CARDS (Never shifts or resizes when chrome hides!)
+        val showThirdSecondsCard = settings.showSecondsCard
+        val screenW = maxWidth
+        val screenH = maxHeight
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(horizontal = if (isLandscape) 28.dp else 20.dp, vertical = if (isLandscape) 12.dp else 16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .offset(x = driftX, y = driftY),
+            contentAlignment = Alignment.Center
         ) {
-            // TOP BAR: Date + Quote + Fullscreen toggle
-            AnimatedVisibility(
-                visible = !uiState.isFullscreen,
-                enter = fadeIn(tween(250)),
-                exit = fadeOut(tween(250))
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    if (settings.showDateAndQuote) {
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(onClick = onCycleQuote)
-                                .padding(end = 12.dp, bottom = 4.dp)
-                        ) {
-                            Text(
-                                text = chineseDate,
-                                color = theme.textPrimary,
-                                fontSize = if (isLandscape) 16.sp else 19.sp,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = 0.4.sp
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = quoteText,
-                                color = theme.textSecondary,
-                                fontSize = if (isLandscape) 12.sp else 13.sp,
-                                maxLines = 1
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(1.dp))
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onToggleFullscreen),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        FullscreenIcon(color = theme.textPrimary.copy(alpha = 0.88f), size = 24.dp)
-                    }
-                }
-            }
-
-            // ACTIVE FOCUS PILL
-            if (focus.isActive) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .clip(CircleShape)
-                        .background(theme.accentColor.copy(alpha = 0.22f))
-                        .border(1.dp, theme.accentColor.copy(alpha = 0.45f), CircleShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {}
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (focus.isPaused) Color(0xFFF59E0B) else Color(0xFF34D399))
-                    )
-                    Text(
-                        text = "${focus.mode.shortLabel}专注 · ${focus.tag}",
-                        color = theme.textPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = if (focus.isPaused) "继续" else "暂停",
-                        color = theme.textPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .clickable(onClick = onToggleFocusPause)
-                            .padding(horizontal = 9.dp, vertical = 3.dp)
-                    )
-                    Text(
-                        text = "结束",
-                        color = Color(0xFFFCA5A5),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFEF4444).copy(alpha = 0.28f))
-                            .clickable(onClick = onStopFocus)
-                            .padding(horizontal = 9.dp, vertical = 3.dp)
-                    )
-                }
-            }
-
-            // CENTER FLIP CARDS (Portrait vertical stack vs Landscape horizontal row)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .offset(x = driftX, y = driftY)
-                    .padding(vertical = if (isLandscape) 6.dp else 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val showThirdSecondsCard = !focus.isActive && settings.showSecondsCard
-
-                if (isLandscape) {
+            if (isLandscape) {
+                if (showThirdSecondsCard) {
+                    val cardH = minOf(screenH * 0.78f, (screenW - 96.dp) / 3f * 1.02f)
+                    val cardW = cardH * 0.98f
                     Row(
-                        modifier = Modifier.fillMaxHeight(0.92f),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -295,94 +215,203 @@ fun FlipClockScreen(
                             value = primaryVal,
                             theme = theme,
                             badgeText = amPmBadge,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .aspectRatio(1.04f)
+                            animationStyle = settings.flipAnimationStyle,
+                            modifier = Modifier.size(width = cardW, height = cardH)
                         )
                         FlipCard(
                             value = secondaryVal,
                             theme = theme,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .aspectRatio(1.04f)
+                            animationStyle = settings.flipAnimationStyle,
+                            modifier = Modifier.size(width = cardW, height = cardH)
                         )
-                        if (showThirdSecondsCard) {
-                            FlipCard(
-                                value = tertiaryVal,
-                                theme = theme,
-                                cornerRadius = 22.dp,
-                                showHinges = false,
-                                modifier = Modifier
-                                    .fillMaxHeight(0.76f)
-                                    .aspectRatio(0.92f)
-                            )
-                        }
+                        FlipCard(
+                            value = tertiaryVal,
+                            theme = theme,
+                            cornerRadius = 24.dp,
+                            animationStyle = settings.flipAnimationStyle,
+                            modifier = Modifier.size(width = cardW * 0.78f, height = cardH * 0.82f)
+                        )
                     }
                 } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(if (showThirdSecondsCard) 12.dp else 18.dp, Alignment.CenterVertically),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    // Iconic oversized landscape 2-card proportion (matching Screenshots 3 & 4)
+                    val cardH = minOf(screenH * 0.80f, (screenW - 108.dp) / 2f * 0.98f)
+                    val cardW = cardH * 1.02f
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val cardFraction = if (showThirdSecondsCard) 0.70f else 0.82f
                         FlipCard(
                             value = primaryVal,
                             theme = theme,
                             badgeText = amPmBadge,
-                            modifier = Modifier
-                                .fillMaxWidth(cardFraction)
-                                .aspectRatio(1.06f)
+                            animationStyle = settings.flipAnimationStyle,
+                            modifier = Modifier.size(width = cardW, height = cardH)
                         )
                         FlipCard(
                             value = secondaryVal,
                             theme = theme,
-                            modifier = Modifier
-                                .fillMaxWidth(cardFraction)
-                                .aspectRatio(1.06f)
+                            animationStyle = settings.flipAnimationStyle,
+                            modifier = Modifier.size(width = cardW, height = cardH)
                         )
-                        if (showThirdSecondsCard) {
-                            FlipCard(
-                                value = tertiaryVal,
-                                theme = theme,
-                                cornerRadius = 20.dp,
-                                showHinges = false,
-                                modifier = Modifier
-                                    .fillMaxWidth(0.52f)
-                                    .height(104.dp)
-                            )
-                        }
+                    }
+                }
+            } else {
+                if (showThirdSecondsCard) {
+                    val cardW = minOf(screenW * 0.72f, (screenH - 250.dp) / 2.55f * 1.04f)
+                    val cardH = cardW * 0.94f
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        FlipCard(
+                            value = primaryVal,
+                            theme = theme,
+                            badgeText = amPmBadge,
+                            animationStyle = settings.flipAnimationStyle,
+                            modifier = Modifier.size(width = cardW, height = cardH)
+                        )
+                        FlipCard(
+                            value = secondaryVal,
+                            theme = theme,
+                            animationStyle = settings.flipAnimationStyle,
+                            modifier = Modifier.size(width = cardW, height = cardH)
+                        )
+                        FlipCard(
+                            value = tertiaryVal,
+                            theme = theme,
+                            cornerRadius = 22.dp,
+                            animationStyle = settings.flipAnimationStyle,
+                            modifier = Modifier.size(width = cardW * 0.64f, height = cardH * 0.50f)
+                        )
+                    }
+                } else {
+                    // Iconic oversized portrait 2-card proportion (matching Screenshots 1 & 2)
+                    val maxCardH = (screenH - 210.dp) / 2f
+                    val cardW = minOf(screenW * 0.82f, maxCardH * 1.06f)
+                    val cardH = minOf(maxCardH, cardW * 0.96f)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        FlipCard(
+                            value = primaryVal,
+                            theme = theme,
+                            badgeText = amPmBadge,
+                            animationStyle = settings.flipAnimationStyle,
+                            modifier = Modifier.size(width = cardW, height = cardH)
+                        )
+                        FlipCard(
+                            value = secondaryVal,
+                            theme = theme,
+                            animationStyle = settings.flipAnimationStyle,
+                            modifier = Modifier.size(width = cardW, height = cardH)
+                        )
                     }
                 }
             }
+        }
 
-            // BOTTOM BAR: Rotate + Hint + Seconds Badge
-            AnimatedVisibility(
-                visible = !uiState.isFullscreen,
-                enter = fadeIn(tween(250)),
-                exit = fadeOut(tween(250))
+        // LAYER 2: FLOATING OVERLAY CHROME (Top & Bottom fade out cleanly without shifting clock!)
+        AnimatedVisibility(
+            visible = !uiState.isFullscreen,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(240)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .safeDrawingPadding()
+                    .padding(horizontal = if (isLandscape) 26.dp else 22.dp, vertical = if (isLandscape) 12.dp else 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
+                if (settings.showDateAndQuote) {
+                    Column(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onToggleOrientation),
-                        contentAlignment = Alignment.Center
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onCycleQuote)
+                            .padding(end = 12.dp, bottom = 4.dp)
                     ) {
-                        RotateScreenIcon(color = theme.textPrimary.copy(alpha = 0.85f), size = 25.dp)
+                        Text(
+                            text = chineseDate,
+                            color = theme.textPrimary,
+                            fontSize = if (isLandscape) 16.sp else 19.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.4.sp
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = quoteText,
+                            color = theme.textSecondary,
+                            fontSize = if (isLandscape) 12.sp else 13.sp,
+                            maxLines = 1
+                        )
                     }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
 
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onToggleFullscreen),
+                    contentAlignment = Alignment.Center
+                ) {
+                    FullscreenIcon(color = theme.textPrimary.copy(alpha = 0.88f), size = 24.dp)
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !uiState.isFullscreen,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(240)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .safeDrawingPadding()
+                    .padding(horizontal = if (isLandscape) 26.dp else 22.dp, vertical = if (isLandscape) 12.dp else 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onToggleOrientation),
+                    contentAlignment = Alignment.Center
+                ) {
+                    RotateScreenIcon(color = theme.textPrimary.copy(alpha = 0.85f), size = 25.dp)
+                }
+
+                // Tapping this hint pill (or swiping up from bottom) opens Function Menu cleanly
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenMenu)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        text = if (focus.isActive) "轻触屏幕打开功能菜单 · 专注进行中" else "轻触屏幕打开功能菜单",
+                        text = "轻触打开功能菜单",
                         color = theme.textSecondary,
                         fontSize = 13.sp,
                         letterSpacing = 0.3.sp
                     )
+                }
 
+                if (isLandscape) {
+                    // Clean balanced spacer in landscape (no seconds badge per design)
+                    Spacer(modifier = Modifier.width(44.dp))
+                } else {
                     Box(
                         modifier = Modifier
                             .width(44.dp)
@@ -397,13 +426,57 @@ fun FlipClockScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (focus.isActive) focus.mode.shortLabel else now.second.toString().padStart(2, '0'),
+                            text = now.second.toString().padStart(2, '0'),
                             color = if (settings.showSecondsCard) theme.accentColor else theme.textPrimary,
-                            fontSize = if (focus.isActive) 12.sp else 16.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
+            }
+        }
+
+        // LAYER 3: Brightness Swipe HUD Pill
+        AnimatedVisibility(
+            visible = showBrightnessHud,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(300)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(top = 18.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xD918181D))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("☀️", fontSize = 14.sp)
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(currentBrightness)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFDE68A))
+                    )
+                }
+                Text(
+                    text = "${(currentBrightness * 100).toInt()}%",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

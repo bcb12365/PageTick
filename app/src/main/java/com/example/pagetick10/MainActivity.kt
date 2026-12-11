@@ -37,7 +37,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.pagetick10.model.ClockThemes
+import com.example.pagetick10.model.FlipStylePreset
 import com.example.pagetick10.ui.clock.FlipClockScreen
+import com.example.pagetick10.ui.focus.FocusRunningScreen
+import com.example.pagetick10.ui.focus.FocusSetupScreen
 import com.example.pagetick10.ui.menu.MenuOverlay
 import com.example.pagetick10.ui.menu.SettingsScreen
 import com.example.pagetick10.ui.menu.SoundSceneScreen
@@ -73,6 +76,11 @@ class MainActivity : ComponentActivity() {
                     },
                     onFullscreenChanged = { fullscreen ->
                         applySystemBarsFullscreen(fullscreen)
+                    },
+                    onBrightnessChanged = { brightness ->
+                        val lp = window.attributes
+                        lp.screenBrightness = brightness.coerceIn(0.04f, 1.0f)
+                        window.attributes = lp
                     },
                     onToggleOrientation = {
                         val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -111,6 +119,7 @@ private fun PageTickApp(
     controller: PageTickController,
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onFullscreenChanged: (Boolean) -> Unit,
+    onBrightnessChanged: (Float) -> Unit,
     onToggleOrientation: () -> Unit
 ) {
     val uiState by controller.uiState.collectAsState()
@@ -121,14 +130,25 @@ private fun PageTickApp(
     }
 
     LaunchedEffect(uiState.isFullscreen, uiState.screen) {
-        onFullscreenChanged(uiState.isFullscreen && uiState.screen == AppScreen.CLOCK)
+        onFullscreenChanged(
+            (uiState.isFullscreen && uiState.screen == AppScreen.CLOCK) ||
+                uiState.screen == AppScreen.FOCUS_RUNNING
+        )
     }
 
     BackHandler(enabled = uiState.screen != AppScreen.CLOCK || uiState.isFullscreen) {
         when (uiState.screen) {
-            AppScreen.THEMES, AppScreen.SOUNDS, AppScreen.STATS, AppScreen.SETTINGS -> {
+            AppScreen.FOCUS_SETUP, AppScreen.THEMES, AppScreen.STATS, AppScreen.SETTINGS -> {
                 controller.navigateTo(AppScreen.MENU)
             }
+            AppScreen.SOUNDS -> {
+                if (uiState.focusTimer.isActive) {
+                    controller.navigateTo(AppScreen.FOCUS_RUNNING)
+                } else {
+                    controller.navigateTo(AppScreen.MENU)
+                }
+            }
+            AppScreen.FOCUS_RUNNING -> controller.navigateTo(AppScreen.MENU)
             AppScreen.MENU -> controller.navigateTo(AppScreen.CLOCK)
             AppScreen.CLOCK -> controller.exitFullscreen()
         }
@@ -145,21 +165,30 @@ private fun PageTickApp(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Base Layer: Main 3D Flip Clock (always live underneath the frosted menu)
+        // Base Layer: Main 3D Flip Clock (interactive ONLY when screen == CLOCK so touches never leak!)
         FlipClockScreen(
             uiState = uiState,
             theme = theme,
-            onOpenMenu = { controller.navigateTo(AppScreen.MENU) },
-            onToggleFullscreen = { controller.toggleFullscreen() },
+            onOpenMenu = {
+                if (uiState.screen == AppScreen.CLOCK) controller.navigateTo(AppScreen.MENU)
+            },
+            onToggleFullscreen = {
+                if (uiState.screen == AppScreen.CLOCK) controller.toggleFullscreen()
+            },
             onToggleOrientation = onToggleOrientation,
-            onToggleSecondsCard = { controller.toggleSecondsCard() },
-            onCycleQuote = { controller.cycleQuote() },
-            onToggleFocusPause = { controller.toggleFocusPause() },
-            onStopFocus = { controller.stopFocusEarly() },
+            onToggleSecondsCard = {
+                if (uiState.screen == AppScreen.CLOCK) controller.toggleSecondsCard()
+            },
+            onCycleQuote = {
+                if (uiState.screen == AppScreen.CLOCK) controller.cycleQuote()
+            },
+            onBrightnessChange = {
+                if (uiState.screen == AppScreen.CLOCK) onBrightnessChanged(it)
+            },
             modifier = clockModifier
         )
 
-        // Overlay Layer: Frosted Glass Function Menu (图2)
+        // Overlay Layer: Frosted Glass Function Menu (Layout Option 2)
         AnimatedVisibility(
             visible = uiState.screen == AppScreen.MENU,
             enter = fadeIn(),
@@ -172,6 +201,7 @@ private fun PageTickApp(
                 onOpenSettings = { controller.navigateTo(AppScreen.SETTINGS) },
                 onSelectFocusMode = { controller.setFocusMode(it) },
                 onAdjustFocusMinutes = { controller.setFocusDurationMinutes(it) },
+                onOpenFocusSetup = { controller.navigateTo(AppScreen.FOCUS_SETUP) },
                 onStartFocus = { controller.startFocus() },
                 onOpenSoundScenes = { controller.navigateTo(AppScreen.SOUNDS) },
                 onToggleOrientation = onToggleOrientation,
@@ -179,8 +209,54 @@ private fun PageTickApp(
                 onToggleHourlyChime = { controller.toggleHourlyChime() },
                 onToggleBurnIn = { controller.toggleBurnInProtection() },
                 onToggle24Hour = { controller.toggle24Hour() },
-                onOpenStats = { controller.navigateTo(AppScreen.STATS) },
-                onShowPhase2Toast = { controller.showToast(it) }
+                onCycleQuote = {
+                    controller.cycleQuote()
+                    controller.showToast("已切换每日一言")
+                },
+                onOpenStats = { controller.navigateTo(AppScreen.STATS) }
+            )
+        }
+
+        // Dedicated Focus Setup Screen (图5 & 图8)
+        AnimatedVisibility(
+            visible = uiState.screen == AppScreen.FOCUS_SETUP,
+            enter = fadeIn() + slideInVertically { it / 10 },
+            exit = fadeOut() + slideOutVertically { it / 10 }
+        ) {
+            FocusSetupScreen(
+                settings = uiState.settings,
+                onBack = { controller.navigateTo(AppScreen.MENU) },
+                onSelectMode = { controller.setFocusMode(it) },
+                onSetDuration = { controller.setFocusDurationMinutes(it) },
+                onSetUnlimited = { controller.setFocusUnlimited(it) },
+                onSelectTag = { controller.setFocusTag(it) },
+                onSelectFlipStyle = { controller.selectFocusFlipStyle(it) },
+                onSelectFlipAnim = { controller.selectFlipAnimationStyle(it) },
+                onStartFocus = { controller.startFocus() }
+            )
+        }
+
+        // Dedicated Focus Running Screen (Flip Timer Mode OR Morandi Ring Mode)
+        AnimatedVisibility(
+            visible = uiState.screen == AppScreen.FOCUS_RUNNING && uiState.focusTimer.isActive,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            FocusRunningScreen(
+                uiState = uiState,
+                onTogglePause = { controller.toggleFocusPause() },
+                onStopFocus = { controller.stopFocusEarly() },
+                onToggleOrientation = onToggleOrientation,
+                onOpenSounds = { controller.navigateTo(AppScreen.SOUNDS) },
+                onCycleFlipStyle = {
+                    val all = FlipStylePreset.entries
+                    val nextIdx = (all.indexOf(uiState.settings.focusFlipStyle) + 1) % all.size
+                    val next = all[nextIdx]
+                    controller.selectFocusFlipStyle(next)
+                    controller.showToast("翻页样式：${next.displayName}")
+                },
+                onSelectFocusBgPreset = { controller.selectFocusBgPreset(it) },
+                onPickCustomBgUri = { controller.setCustomFocusBackgroundFromUri(it) }
             )
         }
 
@@ -209,8 +285,17 @@ private fun PageTickApp(
                 onSelectScene = { controller.selectSoundScene(it) },
                 onVolumeChange = { controller.setSoundVolume(it) },
                 onToggleFlipSound = { controller.toggleFlipSound() },
-                onBack = { controller.navigateTo(AppScreen.MENU) },
-                onDone = { controller.navigateTo(AppScreen.CLOCK) }
+                onSelectFlipSoundStyle = { controller.selectFlipSoundStyle(it) },
+                onBack = {
+                    controller.navigateTo(
+                        if (uiState.focusTimer.isActive) AppScreen.FOCUS_RUNNING else AppScreen.MENU
+                    )
+                },
+                onDone = {
+                    controller.navigateTo(
+                        if (uiState.focusTimer.isActive) AppScreen.FOCUS_RUNNING else AppScreen.CLOCK
+                    )
+                }
             )
         }
 

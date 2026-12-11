@@ -200,6 +200,65 @@ fun TrophyIcon(color: Color, size: Dp = 22.dp) {
 }
 
 @Composable
+fun GalleryWallpaperIcon(color: Color, size: Dp = 28.dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = w * 0.075f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.12f, h * 0.15f),
+            size = Size(w * 0.76f, h * 0.70f),
+            cornerRadius = CornerRadius(w * 0.18f),
+            style = stroke
+        )
+        drawCircle(
+            color = color,
+            radius = w * 0.08f,
+            center = Offset(w * 0.34f, h * 0.38f),
+            style = Stroke(width = w * 0.065f)
+        )
+        val wave = Path().apply {
+            moveTo(w * 0.14f, h * 0.72f)
+            lineTo(w * 0.42f, h * 0.56f)
+            lineTo(w * 0.60f, h * 0.68f)
+            lineTo(w * 0.74f, h * 0.50f)
+            lineTo(w * 0.87f, h * 0.66f)
+        }
+        drawPath(wave, color = color, style = stroke)
+    }
+}
+
+@Composable
+fun SoundCircleIcon(color: Color, size: Dp = 28.dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = w * 0.075f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(
+            color = color,
+            radius = w * 0.39f,
+            center = Offset(w * 0.50f, h * 0.50f),
+            style = stroke
+        )
+        // Minimalist music note / headphone-style 'b' emblem inside circle (matching Screenshot 3)
+        drawLine(
+            color = color,
+            start = Offset(w * 0.42f, h * 0.28f),
+            end = Offset(w * 0.42f, h * 0.63f),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round
+        )
+        drawCircle(
+            color = color,
+            radius = w * 0.12f,
+            center = Offset(w * 0.52f, h * 0.60f),
+            style = stroke
+        )
+    }
+}
+
+@Composable
 fun MountainWallpaperIllustration(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width

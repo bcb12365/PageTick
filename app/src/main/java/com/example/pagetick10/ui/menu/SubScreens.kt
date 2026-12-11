@@ -43,6 +43,7 @@ import com.example.pagetick10.model.ClockSettings
 import com.example.pagetick10.model.ClockTheme
 import com.example.pagetick10.model.ClockThemes
 import com.example.pagetick10.model.DailyQuotes
+import com.example.pagetick10.model.FlipSoundStyle
 import com.example.pagetick10.model.SoundScene
 import com.example.pagetick10.ui.components.BackArrowIcon
 
@@ -174,24 +175,19 @@ fun SoundSceneScreen(
     onSelectScene: (SoundScene) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onToggleFlipSound: () -> Unit,
+    onSelectFlipSoundStyle: (FlipSoundStyle) -> Unit,
     onBack: () -> Unit,
     onDone: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xE80A0A0E))
+            .background(Color(0xEB0A0A0E))
             .safeDrawingPadding()
             .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        SubScreenTopBar(title = "声音场景", onBack = onBack, actionLabel = "完成", onAction = onDone)
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "内置离线自然白噪音，支持与专注倒计时同时播放",
-            color = Color.White.copy(alpha = 0.55f),
-            fontSize = 12.sp
-        )
-        Spacer(modifier = Modifier.height(16.dp))
+        SubScreenTopBar(title = "声音与音效", onBack = onBack, actionLabel = "完成", onAction = onDone)
+        Spacer(modifier = Modifier.height(14.dp))
 
         Column(
             modifier = Modifier
@@ -199,6 +195,71 @@ fun SoundSceneScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Section 1: Flip Sound Presets (4 auditionable styles)
+            SectionTitle("翻页音效（点击即刻试听并切换）")
+            SettingsToggleRow(
+                title = "开启翻页音效",
+                subtitle = "每分钟翻页或开始专注时播放提示声",
+                checked = settings.flipSoundEnabled,
+                onCheckedChange = { onToggleFlipSound() }
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlipSoundStyle.entries.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowItems.forEach { style ->
+                            val selected = settings.flipSoundEnabled && settings.flipSoundStyle == style
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (selected) Color(0x388B5CF6) else Color(0xFF161619)
+                                    )
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.08f),
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable { onSelectFlipSoundStyle(style) }
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = style.displayName,
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (selected) "已选" else "试听",
+                                        color = if (selected) Color(0xFFC4B5FD) else Color.White.copy(alpha = 0.45f),
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                Text(
+                                    text = style.description,
+                                    color = Color.White.copy(alpha = 0.52f),
+                                    fontSize = 11.sp,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            SectionTitle("自然白噪音场景（完全离线合成）")
+
             SoundScene.playable.forEach { scene ->
                 val active = settings.activeSoundScene == scene && !settings.soundMuted
                 Row(
@@ -251,16 +312,7 @@ fun SoundSceneScreen(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Mechanical Flip Click Switch
-            SettingsToggleRow(
-                title = "机械翻页滴答声",
-                subtitle = "每分钟翻页时播放清脆机械声",
-                checked = settings.flipSoundEnabled,
-                onCheckedChange = { onToggleFlipSound() }
-            )
+            Spacer(modifier = Modifier.height(8.dp))
         }
 
         // Volume Slider Footer
@@ -276,7 +328,7 @@ fun SoundSceneScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("环境音量", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                Text("环境白噪音音量", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
                 Text("${(settings.soundVolume * 100).toInt()}%", color = Color(0xFFA78BFA), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             Slider(

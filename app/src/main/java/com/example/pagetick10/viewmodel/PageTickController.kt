@@ -1,14 +1,27 @@
 package com.example.pagetick10.viewmodel
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import com.example.pagetick10.audio.SoundEngine
 import com.example.pagetick10.data.FocusDatabaseHelper
 import com.example.pagetick10.data.SettingsRepository
 import com.example.pagetick10.model.ClockSettings
 import com.example.pagetick10.model.DailyQuotes
+import com.example.pagetick10.model.FlipAnimationStyle
+import com.example.pagetick10.model.FlipSoundStyle
+import com.example.pagetick10.model.FlipStylePreset
+import com.example.pagetick10.model.FocusBackgroundPreset
 import com.example.pagetick10.model.FocusMode
 import com.example.pagetick10.model.FocusSession
 import com.example.pagetick10.model.SoundScene
+import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,34 +36,39 @@ import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
 enum class AppScreen {
-    CLOCK, MENU, THEMES, SOUNDS, STATS, SETTINGS
+    CLOCK, MENU, FOCUS_SETUP, FOCUS_RUNNING, THEMES, SOUNDS, STATS, SETTINGS
 }
 
 data class FocusTimerState(
     val isActive: Boolean = false,
     val isPaused: Boolean = false,
+    val isUnlimited: Boolean = false,
     val mode: FocusMode = FocusMode.POMODORO,
     val tag: String = "默认",
     val targetSeconds: Int = 25 * 60,
     val elapsedSeconds: Int = 0,
     val startTimeMillis: Long = 0L
 ) {
+    val activeSeconds: Int
+        get() = if (isUnlimited) elapsedSeconds else (targetSeconds - elapsedSeconds).coerceAtLeast(0)
+
+    val useThreeCards: Boolean
+        get() = if (isUnlimited) elapsedSeconds >= 3600 else targetSeconds >= 3600
+
+    val displayHours: Int
+        get() = activeSeconds / 3600
+
+    val displayMinutesOfHour: Int
+        get() = (activeSeconds % 3600) / 60
+
     val displayMinutes: Int
-        get() = if (mode.isCountUp) {
-            elapsedSeconds / 60
-        } else {
-            (targetSeconds - elapsedSeconds).coerceAtLeast(0) / 60
-        }
+        get() = activeSeconds / 60
 
     val displaySeconds: Int
-        get() = if (mode.isCountUp) {
-            elapsedSeconds % 60
-        } else {
-            (targetSeconds - elapsedSeconds).coerceAtLeast(0) % 60
-        }
+        get() = activeSeconds % 60
 
     val progress: Float
-        get() = if (mode.isCountUp || targetSeconds <= 0) {
+        get() = if (isUnlimited || targetSeconds <= 0) {
             (elapsedSeconds % 3600) / 3600f
         } else {
             (elapsedSeconds.toFloat() / targetSeconds.toFloat()).coerceIn(0f, 1f)
@@ -123,7 +141,7 @@ class PageTickController(context: Context) {
                 if (now.minute != lastMinute) {
                     lastMinute = now.minute
                     if (!state.focusTimer.isActive && state.settings.flipSoundEnabled && !state.settings.soundMuted) {
-                        soundEngine.playFlipClick()
+                        soundEngine.playFlipClick(state.settings.flipSoundStyle)
                     }
                     if (state.settings.burnInProtection) {
                         burnInStep = (burnInStep + 1) % burnInOffsets.size
@@ -145,7 +163,7 @@ class PageTickController(context: Context) {
                 val timer = state.focusTimer
                 if (timer.isActive && !timer.isPaused) {
                     val nextElapsed = timer.elapsedSeconds + 1
-                    val finished = !timer.mode.isCountUp && nextElapsed >= timer.targetSeconds
+                    val finished = !timer.isUnlimited && nextElapsed >= timer.targetSeconds
                     if (finished) {
                         completeFocusSession(timer.copy(elapsedSeconds = timer.targetSeconds), completed = true)
                     } else {
@@ -232,8 +250,13 @@ class PageTickController(context: Context) {
         val next = !_uiState.value.settings.flipSoundEnabled
         settingsRepo.update { it.copy(flipSoundEnabled = next) }
         if (next && !_uiState.value.settings.soundMuted) {
-            soundEngine.playFlipClick()
+            soundEngine.playFlipClick(_uiState.value.settings.flipSoundStyle)
         }
+    }
+
+    fun selectFlipSoundStyle(style: FlipSoundStyle) {
+        settingsRepo.update { it.copy(flipSoundStyle = style, flipSoundEnabled = true) }
+        soundEngine.playFlipClick(style, ignoreMute = true)
     }
 
     fun toggleKeepScreenOn() {
@@ -255,7 +278,16 @@ class PageTickController(context: Context) {
     }
 
     fun setFocusDurationMinutes(minutes: Int) {
-        settingsRepo.update { it.copy(focusDurationMinutes = minutes.coerceIn(5, 120)) }
+        settingsRepo.update {
+            it.copy(
+                focusDurationMinutes = minutes.coerceIn(1, 240),
+                focusUnlimited = false
+            )
+        }
+    }
+
+    fun setFocusUnlimited(unlimited: Boolean) {
+        settingsRepo.update { it.copy(focusUnlimited = unlimited) }
     }
 
     fun setFocusMode(mode: FocusMode) {
@@ -266,20 +298,67 @@ class PageTickController(context: Context) {
         settingsRepo.update { it.copy(focusTag = tag) }
     }
 
+    fun selectFocusFlipStyle(style: FlipStylePreset) {
+        settingsRepo.update { it.copy(focusFlipStyle = style) }
+    }
+
+    fun selectFlipAnimationStyle(animStyle: FlipAnimationStyle) {
+        settingsRepo.update { it.copy(flipAnimationStyle = animStyle) }
+    }
+
+    fun selectFocusBgPreset(preset: FocusBackgroundPreset) {
+        settingsRepo.update { it.copy(focusBgPresetId = preset.id, customFocusBgPath = "") }
+    }
+
+    fun setCustomFocusBackgroundFromUri(uri: Uri) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val destFile = File(appContext.filesDir, "focus_bg_${System.currentTimeMillis()}.jpg")
+                // Clean previous custom background files
+                appContext.filesDir.listFiles { f -> f.name.startsWith("focus_bg_") }?.forEach { it.delete() }
+
+                // Decode with safe downsampling so high-res phone photos never OOM
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                appContext.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, boundsOpts)
+                }
+                val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight).coerceAtLeast(1)
+                var sample = 1
+                while (maxDim / sample > 1920) sample *= 2
+
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = appContext.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, decodeOpts)
+                } ?: error("无法读取所选图片")
+
+                FileOutputStream(destFile).use { out ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                }
+                bmp.recycle()
+
+                settingsRepo.update { it.copy(customFocusBgPath = destFile.absolutePath) }
+                showToast("已更换自定义专注背景")
+            }.onFailure {
+                showToast("图片加载失败，请重试")
+            }
+        }
+    }
+
     fun startFocus() {
         val s = _uiState.value.settings
         val timer = FocusTimerState(
             isActive = true,
             isPaused = false,
+            isUnlimited = s.focusUnlimited,
             mode = s.focusMode,
             tag = s.focusTag,
             targetSeconds = s.focusDurationMinutes * 60,
             elapsedSeconds = 0,
             startTimeMillis = System.currentTimeMillis()
         )
-        _uiState.update { it.copy(focusTimer = timer, screen = AppScreen.CLOCK) }
+        _uiState.update { it.copy(focusTimer = timer, screen = AppScreen.FOCUS_RUNNING) }
         if (s.flipSoundEnabled && !s.soundMuted) {
-            soundEngine.playFlipClick()
+            soundEngine.playFlipClick(s.flipSoundStyle)
         }
     }
 
@@ -293,13 +372,21 @@ class PageTickController(context: Context) {
     fun stopFocusEarly() {
         val timer = _uiState.value.focusTimer
         if (!timer.isActive) return
-        completeFocusSession(timer, completed = timer.mode.isCountUp)
+        completeFocusSession(timer, completed = timer.isUnlimited)
     }
 
     private fun completeFocusSession(timer: FocusTimerState, completed: Boolean) {
-        _uiState.update { it.copy(focusTimer = FocusTimerState()) }
-        if (completed && !_uiState.value.settings.soundMuted) {
-            soundEngine.playHourlyChime()
+        _uiState.update {
+            it.copy(
+                focusTimer = FocusTimerState(),
+                screen = if (it.screen == AppScreen.FOCUS_RUNNING) AppScreen.CLOCK else it.screen
+            )
+        }
+        if (completed) {
+            vibrateFocusComplete()
+            if (!_uiState.value.settings.soundMuted) {
+                soundEngine.playHourlyChime()
+            }
         }
         if (timer.elapsedSeconds >= 10) {
             val endTime = System.currentTimeMillis()
@@ -347,6 +434,21 @@ class PageTickController(context: Context) {
             _uiState.update { state ->
                 if (state.toastMessage == message) state.copy(toastMessage = null) else state
             }
+        }
+    }
+
+    private fun vibrateFocusComplete() {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            vibrator?.vibrate(
+                VibrationEffect.createWaveform(longArrayOf(0, 140, 90, 220), -1)
+            )
         }
     }
 
